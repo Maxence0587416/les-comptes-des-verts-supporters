@@ -2848,3 +2848,388 @@ button{
   font-size: 14px;
   line-height: 1.2;
 }
+
+
+/* =========================================
+   LES COMPTES DES VERTS
+   CHAT TEMPORAIRE PAR MATCH
+   ========================================= */
+
+#chatNavButton[hidden],
+.chat-unread-badge[hidden],
+.chat-participants-panel[hidden] {
+  display: none !important;
+}
+
+.bottom-nav {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.bottom-nav.chat-nav-available {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+.chat-nav-icon {
+  position: relative;
+}
+
+.chat-unread-badge {
+  position: absolute;
+  top: -8px;
+  right: -12px;
+  min-width: 18px;
+  height: 18px;
+  padding: 2px 4px;
+  box-sizing: border-box;
+  border-radius: 999px;
+  background: #d63838;
+  color: white;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 14px;
+}
+
+
+/* PAGE PRINCIPALE */
+
+.verts-chat-page {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: calc(100dvh - 100px);
+  padding: 22px 14px 28px;
+  color: #fff;
+  background:
+    linear-gradient(
+      180deg,
+      rgba(2, 20, 13, .94),
+      rgba(0, 38, 22, .89)
+    ),
+    url("fond-matchs.png") center / cover;
+  border-radius: 16px;
+}
+
+.chat-kicker {
+  color: #a4c6b3;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 1.5px;
+  margin-bottom: 12px;
+}
+
+.verts-chat-page h1 {
+  font-size: 28px;
+  margin: 0 0 10px;
+  color: white;
+}
+
+.chat-subtitle {
+  color: #d0e3d7;
+  font-size: 14px;
+  margin-bottom: 24px;
+}
+
+
+/* LISTE DES CONVERSATIONS */
+
+.chat-room-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 16px 12px;
+  margin: 12px 0;
+  background: rgba(5, 58, 35, .9);
+  border: 1px solid rgba(135, 214, 166, .25);
+  border-radius: 18px;
+  color: white;
+  text-align: left;
+  cursor: pointer;
+}
+
+.chat-room-avatar {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  background: #147643;
+  border-radius: 14px;
+  font-size: 22px;
+}
+
+.chat-room-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.chat-room-info strong,
+.chat-room-info small {
+  display: block;
+}
+
+.chat-room-info strong {
+  margin-bottom: 6px;
+  font-size: 16px;
+}
+
+.chat-room-info small {
+  color: #b7d2c2;
+  font-size: 11px;
+  margin-top: 3px;
+}
+
+.chat-room-count {
+  min-width: 25px;
+  padding: 5px;
+  background: #27b764;
+  border-radius: 999px;
+  color: white;
+  font-size: 12px;
+  font-weight: 800;
+  text-align: center;
+}
+
+.chat-empty {
+  padding: 30px 12px;
+  text-align: center;
+  color: #bdd2c5;
+  font-size: 13px;
+  line-height: 1.8;
+}
+
+
+/* EN-TÊTE DU CHAT */
+
+.chat-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 8px;
+  border-bottom: 1px solid rgba(255,255,255,.13);
+}
+
+.chat-header-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.chat-header-title strong {
+  display: block;
+  font-size: 19px;
+  overflow-wrap: anywhere;
+}
+
+.chat-icon-button {
+  flex-shrink: 0;
+  border: 0;
+  border-radius: 12px;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  background: #15482e;
+  color: #fff;
+  font-size: 22px;
+  cursor: pointer;
+}
+
+.chat-participant-button {
+  padding: 4px 0;
+  background: none;
+  border: 0;
+  color: #a2d0b1;
+  font-size: 12px;
+  text-align: left;
+}
+
+.chat-expiry {
+  background: rgba(126,180,145,.1);
+  border-radius: 10px;
+  color: #bcd4c5;
+  margin: 12px 0;
+  padding: 10px;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+
+/* PARTICIPANTS */
+
+.chat-participants-panel {
+  background: #103c28;
+  border: 1px solid #285a3e;
+  border-radius: 14px;
+  margin-bottom: 12px;
+  padding: 14px;
+}
+
+.chat-person {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+  font-size: 13px;
+}
+
+.chat-person-avatar {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  background: #267c48;
+  border-radius: 50%;
+  font-weight: 700;
+}
+
+
+/* MESSAGES */
+
+.chat-message-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: clamp(240px, 48dvh, 550px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 10px 0;
+  scrollbar-width: thin;
+}
+
+.chat-message-row {
+  display: flex;
+  justify-content: flex-start;
+}
+
+.chat-message-row.chat-mine {
+  justify-content: flex-end;
+}
+
+.chat-bubble {
+  max-width: 84%;
+  padding: 11px 13px 7px;
+  border-radius: 16px 16px 16px 4px;
+  background: #233b30;
+  color: #fff;
+  box-sizing: border-box;
+}
+
+.chat-mine .chat-bubble {
+  background: #12643b;
+  border-radius: 16px 16px 4px 16px;
+}
+
+.chat-author {
+  color: #91dca8;
+  font-size: 11px;
+  font-weight: 700;
+  margin-bottom: 6px;
+}
+
+.chat-message-text {
+  font-size: 14px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.chat-message-meta {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 9px;
+  margin-top: 5px;
+  color: #b1c9ba;
+  font-size: 10px;
+}
+
+.chat-delete-message {
+  width: auto;
+  border: 0;
+  background: none;
+  color: #b1c9ba;
+  padding: 1px 3px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.chat-load-older {
+  align-self: center;
+  background: #214835;
+  color: #d4ebdc;
+  border: 0;
+  border-radius: 20px;
+  padding: 8px 14px;
+  font-size: 12px;
+}
+
+
+/* INDICATEUR DE SAISIE */
+
+.chat-typing-indicator {
+  min-height: 24px;
+  padding: 5px;
+  color: #a2d0b1;
+  font-size: 11px;
+  font-style: italic;
+}
+
+
+/* ZONE DE RÉDACTION */
+
+.chat-composer {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+  background: #0c3020;
+  padding: 8px;
+  border: 1px solid #316147;
+  border-radius: 22px;
+}
+
+.chat-composer textarea {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  min-height: 42px;
+  max-height: 120px;
+  margin: 0;
+  resize: vertical;
+  box-sizing: border-box;
+  border: 0;
+  border-radius: 16px;
+  padding: 11px;
+  background: #193d2b;
+  color: white;
+  font-family: inherit;
+  font-size: 16px;
+}
+
+.chat-composer textarea::placeholder {
+  color: #9fbdac;
+}
+
+.chat-composer button {
+  flex-shrink: 0;
+  width: 43px;
+  height: 43px;
+  margin: 0;
+  border: 0;
+  border-radius: 50%;
+  background: #159947;
+  color: white;
+  padding: 0;
+  font-size: 23px;
+  cursor: pointer;
+}
+
+.chat-composer button:disabled {
+  opacity: .5;
+}
+
+.chat-status {
+  min-height: 18px;
+  padding-top: 7px;
+  text-align: center;
+  color: #b3d4bf;
+  font-size: 11px;
+}
+
