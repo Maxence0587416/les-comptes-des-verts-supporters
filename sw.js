@@ -1,10 +1,12 @@
-const CACHE = 'verts-supporter-v48';
+const CACHE = 'verts-supporter-v49';
 
 const APP_FILES = [
   './',
   './index.html',
   './app.js',
+  './app.js?v=49',
   './style.css',
+  './style.css?v=19',
   './config.js',
   './manifest.json'
 ];
