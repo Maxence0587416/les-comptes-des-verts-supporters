@@ -610,9 +610,14 @@ await loadData();
     };
 
 
-    renderApp();
-  }
+    if(currentPage !== 'chat' ||
+       !document.getElementById('chatNavButton')){
+      renderApp();
+    }
 
+    await refreshChatAccess();
+
+  }
 
 
   /* =========================
@@ -649,14 +654,21 @@ await loadData();
             <span>Matchs</span>
           </button>
 
-          <button
-            class="nav-item"
-            data-page="ticket"
-            onclick="changePage('ticket')"
-          >
-            <span class="nav-icon">🎟️</span>
-            <span>Mon billet</span>
-          </button>
+         <button
+  class="nav-item"
+  id="chatNavButton"
+  data-page="chat"
+  onclick="changePage('chat')"
+  hidden
+>
+  <span class="nav-icon chat-nav-icon">
+    💬
+    <span id="chatUnreadBadge"
+          class="chat-unread-badge"
+          hidden>0</span>
+  </span>
+  <span>Chat</span>
+</button>
 
           <button
             class="nav-item"
@@ -687,17 +699,25 @@ await loadData();
 
 
 
-  window.changePage=function(page){
+ window.changePage=function(page){
 
-    currentPage=page;
+  if(page === 'chat' && !chatRooms.length){
+    page = 'home';
+  }
 
-    renderPage();
+  if(currentPage === 'chat' && page !== 'chat'){
+    leaveChatRoom();
+  }
 
-    window.scrollTo({
-      top:0,
-      behavior:'smooth'
-    });
-  };
+  currentPage = page;
+
+  renderPage();
+
+  window.scrollTo({
+    top:0,
+    behavior:'smooth'
+  });
+};
 
   window.changeMatchFilter=function(filter){
   window.matchFilter=filter;
@@ -729,10 +749,10 @@ await loadData();
       return;
     }
 
-    if(currentPage==='ticket'){
-      content.innerHTML=renderTicket();
-      return;
-    }
+   if(currentPage==='chat'){
+  renderChatPage();
+  return;
+}
 
     if(currentPage==='accounts'){
       content.innerHTML=renderAccounts();
@@ -1899,6 +1919,1405 @@ window.editingMatchChoice = null;
     }
   );
 
+
+// ==========================================
+// LES COMPTES DES VERTS
+// CHAT TEMPORAIRE PAR MATCH
+// ==========================================
+
+let chatRooms = [];
+let chatRoomId = null;
+let chatChannel = null;
+let chatMessages = [];
+let chatParticipants = [];
+let chatPreference = null;
+let chatUnread = new Map();
+
+let chatTypingTimer = null;
+let chatLastTyping = 0;
+let chatAccessBusy = false;
+let chatMessagesBusy = false;
+let chatSending = false;
+let chatGeneration = 0;
+let chatDraft = "";
+let chatMessageLimit = 100;
+
+let chatRequestedMatch =
+  new URLSearchParams(location.search).get("page") === "chat"
+    ? new URLSearchParams(location.search).get("match")
+    : null;
+
+
+// ==========================================
+// Vérification des conversations accessibles
+// ==========================================
+
+async function refreshChatAccess(){
+
+  if(!profile || profile.must_change_password ||
+     chatAccessBusy ||
+     document.visibilityState === "hidden"){
+    return;
+  }
+
+  chatAccessBusy = true;
+
+  const supporterId = profile.id;
+
+  try {
+
+    const {data,error} = await sb.rpc(
+      "get_my_match_chats"
+    );
+
+    if(!profile || profile.id !== supporterId){
+      return;
+    }
+
+    if(error){
+      chatRooms = [];
+      throw error;
+    }
+
+    chatRooms = (data || []).filter(room =>
+      new Date(room.expires_at).getTime() > Date.now()
+    );
+
+    // Fermer une conversation devenue inaccessible.
+
+    if(chatRoomId && !chatRooms.some(
+      room => room.match_id === chatRoomId
+    )){
+      leaveChatRoom();
+    }
+
+    if(currentPage === "chat" && !chatRooms.length){
+      currentPage = "home";
+      renderPage();
+    }
+
+    updateChatNavigation();
+
+    // Ouverture depuis une notification push.
+
+    if(chatRequestedMatch){
+
+      const requested = chatRequestedMatch;
+
+      chatRequestedMatch = null;
+
+      const url = new URL(location.href);
+
+      url.searchParams.delete("page");
+      url.searchParams.delete("match");
+
+      history.replaceState(null,"",url);
+
+      if(chatRooms.some(
+        room => room.match_id === requested
+      )){
+        window.changePage("chat");
+        await openChatRoom(requested);
+      }
+    }
+
+    await refreshChatUnread();
+
+    if(currentPage === "chat" && !chatRoomId){
+      renderChatPage();
+    }
+
+  }catch(error){
+
+    console.error("Erreur accès chat :",error.message);
+
+    chatRooms = [];
+    leaveChatRoom();
+
+    if(currentPage === "chat"){
+      currentPage = "home";
+      renderPage();
+    }
+
+    updateChatNavigation();
+
+  }finally{
+
+    chatAccessBusy = false;
+
+  }
+}
+
+
+// ==========================================
+// Affichage conditionnel dans la navigation
+// ==========================================
+
+function updateChatNavigation(){
+
+  const button = document.getElementById(
+    "chatNavButton"
+  );
+
+  const badge = document.getElementById(
+    "chatUnreadBadge"
+  );
+
+  if(button){
+    button.hidden = chatRooms.length === 0;
+  }
+
+  const total = chatRooms.reduce(
+    (sum,room) =>
+      sum + (chatUnread.get(room.match_id) || 0),
+    0
+  );
+
+  if(badge){
+    badge.hidden = total === 0;
+    badge.textContent = total > 99 ? "99+" : total;
+  }
+
+  const nav = document.querySelector(".bottom-nav");
+
+  if(nav){
+    nav.classList.toggle(
+      "chat-nav-available",
+      chatRooms.length > 0
+    );
+  }
+}
+
+
+// ==========================================
+// Compteur des messages non lus
+// ==========================================
+
+async function refreshChatUnread(){
+
+  if(!profile) return;
+
+  const supporterId = profile.id;
+
+  for(const room of [...chatRooms]){
+
+    const pref = await sb
+      .from("match_chat_preferences")
+      .select("last_read_message_id")
+      .eq("match_id",room.match_id)
+      .eq("supporter_id",supporterId)
+      .maybeSingle();
+
+    if(pref.error) continue;
+
+    const lastRead =
+      pref.data?.last_read_message_id || 0;
+
+    const unread = await sb
+      .from("match_chat_messages")
+      .select("id",{
+        count:"exact",
+        head:true
+      })
+      .eq("match_id",room.match_id)
+      .neq("supporter_id",supporterId)
+      .gt("id",lastRead);
+
+    if(!profile || profile.id !== supporterId){
+      return;
+    }
+
+    if(!unread.error){
+      chatUnread.set(
+        room.match_id,
+        unread.count || 0
+      );
+    }
+  }
+
+  updateChatNavigation();
+}
+
+
+// ==========================================
+// Liste des conversations
+// ==========================================
+
+function renderChatPage(){
+
+  const content = document.getElementById(
+    "pageContent"
+  );
+
+  if(!content) return;
+
+  if(chatRoomId){
+
+    const room = chatRooms.find(
+      item => item.match_id === chatRoomId
+    );
+
+    if(room){
+
+      renderChatConversation(room);
+
+      refreshChatMessages();
+
+      return;
+    }
+
+    leaveChatRoom();
+  }
+
+  content.innerHTML = `
+
+    <section class="verts-chat-page">
+
+      <div class="chat-kicker">
+        ESPACE SUPPORTER
+      </div>
+
+      <h1>💬 Chat</h1>
+
+      <p class="chat-subtitle">
+        Discute avec les supporters présents au match.
+      </p>
+
+      ${
+        chatRooms.length
+        ? chatRooms.map(room => `
+
+          <button
+            type="button"
+            class="chat-room-card"
+            data-chat-room="${esc(room.match_id)}"
+          >
+
+            <span class="chat-room-avatar">💬</span>
+
+            <span class="chat-room-info">
+
+              <strong>${esc(room.match_name)}</strong>
+
+              <small>
+                ${Number(room.participant_count) || 0}
+                participant(s)
+              </small>
+
+              <small>
+                Jusqu'au
+                ${esc(formatChatExpiry(room.expires_at))}
+              </small>
+
+            </span>
+
+            ${
+              chatUnread.get(room.match_id)
+              ? `<span class="chat-room-count">
+                  ${chatUnread.get(room.match_id)}
+                </span>`
+              : ""
+            }
+
+            <span>›</span>
+
+          </button>
+
+        `).join("")
+        : `<div class="chat-empty">
+            Aucune conversation disponible.
+          </div>`
+      }
+
+    </section>
+  `;
+
+  content.querySelectorAll(
+    "[data-chat-room]"
+  ).forEach(button => {
+
+    button.onclick = () =>
+      openChatRoom(button.dataset.chatRoom);
+
+  });
+}
+
+
+// ==========================================
+// Formatage des dates
+// ==========================================
+
+function formatChatExpiry(value){
+
+  return new Intl.DateTimeFormat("fr-FR",{
+    timeZone:"Europe/Paris",
+    day:"numeric",
+    month:"long",
+    hour:"2-digit",
+    minute:"2-digit"
+  }).format(new Date(value));
+}
+
+
+function formatChatTime(value){
+
+  return new Intl.DateTimeFormat("fr-FR",{
+    timeZone:"Europe/Paris",
+    hour:"2-digit",
+    minute:"2-digit"
+  }).format(new Date(value));
+}
+
+
+// ==========================================
+// Ouverture d'une conversation
+// ==========================================
+
+async function openChatRoom(matchId){
+
+  if(!profile) return;
+
+  if(!chatRooms.some(
+    room => room.match_id === matchId
+  )){
+    return;
+  }
+
+  leaveChatRoom();
+
+  chatRoomId = matchId;
+
+  chatGeneration++;
+
+  chatMessageLimit = 100;
+
+  const generation = chatGeneration;
+
+  try {
+
+    const access = await sb.rpc(
+      "can_access_match_chat",
+      {p_match_id:matchId}
+    );
+
+    if(generation !== chatGeneration) return;
+
+    if(access.error || access.data !== true){
+      throw new Error("Conversation inaccessible");
+    }
+
+    const participants = await sb.rpc(
+      "get_match_chat_participants",
+      {p_match_id:matchId}
+    );
+
+    if(participants.error){
+      throw participants.error;
+    }
+
+    const preferences = await sb
+      .from("match_chat_preferences")
+      .select("muted,last_read_message_id")
+      .eq("match_id",matchId)
+      .eq("supporter_id",profile.id)
+      .maybeSingle();
+
+    if(preferences.error){
+      throw preferences.error;
+    }
+
+    if(generation !== chatGeneration) return;
+
+    chatParticipants = participants.data || [];
+
+    chatPreference = preferences.data || {
+      muted:false,
+      last_read_message_id:0
+    };
+
+    currentPage = "chat";
+
+    renderChatPage();
+
+    // Actualisation instantanée à chaque changement.
+
+    chatChannel = sb.channel(
+      "verts-match-chat-" + matchId
+    )
+
+    .on("postgres_changes",{
+      event:"INSERT",
+      schema:"public",
+      table:"match_chat_events",
+      filter:"match_id=eq." + matchId
+    },()=>{
+      refreshChatMessages();
+    })
+
+    .on("postgres_changes",{
+      event:"UPDATE",
+      schema:"public",
+      table:"match_chat_events",
+      filter:"match_id=eq." + matchId
+    },()=>{
+      refreshChatMessages();
+    })
+
+    .subscribe(status => {
+
+      if(status === "SUBSCRIBED"){
+        refreshChatMessages();
+      }
+
+    });
+
+  }catch(error){
+
+    if(generation !== chatGeneration) return;
+
+    console.error("Erreur ouverture chat :",error.message);
+
+    leaveChatRoom();
+
+    renderChatPage();
+
+    alert("Impossible d'ouvrir cette conversation.");
+
+  }
+}
+
+
+// ==========================================
+// Fermeture d'une conversation
+// ==========================================
+
+function leaveChatRoom(){
+
+  const previousRoom = chatRoomId;
+
+  chatGeneration++;
+
+  clearTimeout(chatTypingTimer);
+
+  if(previousRoom && profile){
+
+    sb.rpc("set_match_chat_typing",{
+      p_match_id:previousRoom,
+      p_typing:false
+    }).then(()=>{});
+
+  }
+
+  if(chatChannel){
+
+    sb.removeChannel(chatChannel);
+
+    chatChannel = null;
+  }
+
+  chatRoomId = null;
+  chatMessages = [];
+  chatParticipants = [];
+  chatPreference = null;
+  chatDraft = "";
+  chatLastTyping = 0;
+  chatMessageLimit = 100;
+}
+
+
+// ==========================================
+// Interface de la conversation
+// ==========================================
+
+function renderChatConversation(room){
+
+  const content = document.getElementById(
+    "pageContent"
+  );
+
+  if(!content) return;
+
+  content.innerHTML = `
+
+    <section class="verts-chat-page">
+
+      <div class="chat-header">
+
+        <button id="chatBack"
+                class="chat-icon-button"
+                aria-label="Retour">
+          ‹
+        </button>
+
+        <div class="chat-header-title">
+
+          <strong>${esc(room.match_name)}</strong>
+
+          <button id="chatShowParticipants"
+                  class="chat-participant-button">
+
+            ${chatParticipants.length}
+            participant(s) · Voir
+
+          </button>
+
+        </div>
+
+        <button id="chatMute"
+                class="chat-icon-button"
+                aria-label="Notifications">
+
+          ${chatPreference?.muted ? "🔕" : "🔔"}
+
+        </button>
+
+      </div>
+
+      <div class="chat-expiry">
+
+        ⏳ Conversation disponible jusqu'au
+        ${esc(formatChatExpiry(room.expires_at))}.
+
+      </div>
+
+      <div id="chatParticipantsPanel"
+           class="chat-participants-panel"
+           hidden>
+
+        <strong>Participants</strong>
+
+        ${chatParticipants.map(person => `
+          <div class="chat-person">
+
+            <span class="chat-person-avatar">
+              ${esc(person.supporter_name.charAt(0))}
+            </span>
+
+            ${esc(person.supporter_name)}
+
+          </div>
+        `).join("")}
+
+      </div>
+
+      <div id="chatMessageList"
+           class="chat-message-list">
+      </div>
+
+      <div id="chatTypingIndicator"
+           class="chat-typing-indicator"
+           aria-live="polite">
+      </div>
+
+      <form id="chatComposer"
+            class="chat-composer">
+
+        <textarea
+          id="chatInput"
+          maxlength="2000"
+          rows="1"
+          placeholder="Écrire un message..."
+          aria-label="Message"
+        >${esc(chatDraft)}</textarea>
+
+        <button id="chatSend"
+                type="submit"
+                aria-label="Envoyer">
+
+          ➤
+
+        </button>
+
+      </form>
+
+      <div id="chatStatus"
+           class="chat-status"
+           aria-live="polite"></div>
+
+    </section>
+
+  `;
+
+  document.getElementById("chatBack").onclick =
+    () => {
+      leaveChatRoom();
+      renderChatPage();
+    };
+
+  document.getElementById(
+    "chatShowParticipants"
+  ).onclick = () => {
+
+    const panel = document.getElementById(
+      "chatParticipantsPanel"
+    );
+
+    panel.hidden = !panel.hidden;
+
+  };
+
+  document.getElementById("chatMute").onclick =
+    toggleChatMute;
+
+  document.getElementById("chatComposer").onsubmit =
+    event => {
+
+      event.preventDefault();
+
+      sendChatMessage();
+
+    };
+
+  document.getElementById("chatInput").oninput =
+    event => {
+
+      chatDraft = event.target.value;
+
+      signalChatTyping();
+
+    };
+
+  drawChatMessages();
+}
+
+
+// ==========================================
+// Récupération des messages
+// ==========================================
+
+async function refreshChatMessages(){
+
+  if(!profile || !chatRoomId ||
+     currentPage !== "chat" ||
+     chatMessagesBusy ||
+     document.visibilityState === "hidden"){
+    return;
+  }
+
+  const matchId = chatRoomId;
+  const generation = chatGeneration;
+
+  chatMessagesBusy = true;
+
+  try {
+
+    const access = await sb.rpc(
+      "can_access_match_chat",
+      {p_match_id:matchId}
+    );
+
+    if(generation !== chatGeneration) return;
+
+    if(access.error || access.data !== true){
+
+      leaveChatRoom();
+
+      await refreshChatAccess();
+
+      if(currentPage === "chat"){
+        renderChatPage();
+      }
+
+      return;
+    }
+
+    const {data,error} = await sb
+      .from("match_chat_messages")
+      .select("id,supporter_id,message,created_at")
+      .eq("match_id",matchId)
+      .order("id",{ascending:false})
+      .limit(chatMessageLimit);
+
+    if(error) throw error;
+
+    if(generation !== chatGeneration) return;
+
+    chatMessages = (data || []).reverse();
+
+    drawChatMessages();
+
+    if(chatMessages.length &&
+       document.visibilityState === "visible"){
+
+      const lastMessage =
+        chatMessages[chatMessages.length - 1];
+
+      await markChatRead(lastMessage.id);
+
+    }
+
+  }catch(error){
+
+    console.error(
+      "Erreur lecture messages :",
+      error.message
+    );
+
+    if(generation === chatGeneration){
+
+      const list = document.getElementById(
+        "chatMessageList"
+      );
+
+      if(list){
+        list.textContent =
+          "Impossible d'actualiser les messages.";
+      }
+    }
+
+  }finally{
+
+    chatMessagesBusy = false;
+
+  }
+}
+
+
+// ==========================================
+// Affichage sécurisé des messages
+// ==========================================
+
+function drawChatMessages(){
+
+  const list = document.getElementById(
+    "chatMessageList"
+  );
+
+  if(!list || !profile) return;
+
+  const nearBottom =
+    list.scrollHeight -
+    list.scrollTop -
+    list.clientHeight < 120;
+
+  const previousScroll = list.scrollTop;
+
+  const names = new Map(
+
+    chatParticipants.map(person => [
+
+      person.supporter_id,
+
+      person.supporter_name
+
+    ])
+
+  );
+
+  list.innerHTML =
+
+    (
+      chatMessages.length >= chatMessageLimit
+      && chatMessageLimit < 1000
+
+      ? `<button id="chatLoadOlder"
+                 class="chat-load-older">
+          Voir les messages précédents
+         </button>`
+
+      : ""
+    )
+
+    +
+
+    (
+      chatMessages.length
+
+      ? chatMessages.map(message => {
+
+          const mine =
+            message.supporter_id === profile.id;
+
+          const name =
+            names.get(message.supporter_id)
+            || "Supporter";
+
+          return `
+
+            <div class="chat-message-row
+                        ${mine ? "chat-mine" : ""}">
+
+              <div class="chat-bubble">
+
+                ${
+                  !mine
+                  ? `<div class="chat-author">
+                       ${esc(name)}
+                     </div>`
+                  : ""
+                }
+
+                <div class="chat-message-text">
+                  ${esc(message.message)}
+                </div>
+
+                <div class="chat-message-meta">
+
+                  <span>
+                    ${esc(formatChatTime(
+                      message.created_at
+                    ))}
+                  </span>
+
+                  ${
+                    mine
+                    ? `<button
+                        type="button"
+                        class="chat-delete-message"
+                        data-delete-message="${esc(message.id)}"
+                        aria-label="Supprimer le message">
+                        🗑
+                       </button>`
+                    : ""
+                  }
+
+                </div>
+
+              </div>
+
+            </div>
+
+          `;
+
+        }).join("")
+
+      : `<div class="chat-empty">
+          Aucun message pour le moment.<br>
+          Lance la conversation ! 💚
+         </div>`
+    );
+
+  list.querySelectorAll(
+    "[data-delete-message]"
+  ).forEach(button => {
+
+    button.onclick = () =>
+      deleteChatMessage(
+        button.dataset.deleteMessage
+      );
+
+  });
+
+  const older = document.getElementById(
+    "chatLoadOlder"
+  );
+
+  if(older){
+
+    older.onclick = () => {
+
+      chatMessageLimit = Math.min(
+        chatMessageLimit + 100,
+        1000
+      );
+
+      refreshChatMessages();
+
+    };
+  }
+
+  if(nearBottom){
+    list.scrollTop = list.scrollHeight;
+  }else{
+    list.scrollTop = previousScroll;
+  }
+}
+
+
+// ==========================================
+// Envoi d'un message
+// ==========================================
+
+async function sendChatMessage(){
+
+  if(chatSending || !profile || !chatRoomId){
+    return;
+  }
+
+  const input = document.getElementById(
+    "chatInput"
+  );
+
+  const button = document.getElementById(
+    "chatSend"
+  );
+
+  const text = input?.value.trim() || "";
+
+  if(!text || text.length > 2000) return;
+
+  const matchId = chatRoomId;
+  const generation = chatGeneration;
+
+  chatSending = true;
+
+  if(button) button.disabled = true;
+
+  try {
+
+    const {error} = await sb
+      .from("match_chat_messages")
+      .insert({
+
+        match_id:matchId,
+
+        supporter_id:profile.id,
+
+        message:text
+
+      });
+
+    if(error) throw error;
+
+    if(generation !== chatGeneration) return;
+
+    // Ne pas effacer un nouveau texte déjà saisi.
+
+    if(chatDraft.trim() === text){
+
+      chatDraft = "";
+
+      if(input) input.value = "";
+    }
+
+    clearTimeout(chatTypingTimer);
+
+    await sb.rpc("set_match_chat_typing",{
+
+      p_match_id:matchId,
+
+      p_typing:false
+
+    });
+
+    await refreshChatMessages();
+
+  }catch(error){
+
+    console.error(
+      "Erreur envoi chat :",
+      error.message
+    );
+
+    if(generation === chatGeneration){
+      alert("Impossible d'envoyer le message.");
+    }
+
+  }finally{
+
+    chatSending = false;
+
+    if(button) button.disabled = false;
+  }
+}
+
+
+// ==========================================
+// Suppression de ses propres messages
+// ==========================================
+
+async function deleteChatMessage(messageId){
+
+  if(!profile || !chatRoomId) return;
+
+  if(!confirm("Supprimer définitivement ce message ?")){
+    return;
+  }
+
+  const {error} = await sb
+    .from("match_chat_messages")
+    .delete()
+    .eq("id",messageId)
+    .eq("match_id",chatRoomId)
+    .eq("supporter_id",profile.id);
+
+  if(error){
+
+    alert("Impossible de supprimer ce message.");
+
+    return;
+  }
+
+  await refreshChatMessages();
+}
+
+
+// ==========================================
+// Enregistrement des préférences
+// ==========================================
+
+async function saveChatPreference(changes){
+
+  if(!profile || !chatRoomId) return;
+
+  const matchId = chatRoomId;
+  const supporterId = profile.id;
+  const generation = chatGeneration;
+
+  const existing = await sb
+    .from("match_chat_preferences")
+    .select("muted,last_read_message_id")
+    .eq("match_id",matchId)
+    .eq("supporter_id",supporterId)
+    .maybeSingle();
+
+  if(existing.error) throw existing.error;
+
+  if(generation !== chatGeneration) return;
+
+  let result;
+
+  if(!existing.data){
+
+    result = await sb
+      .from("match_chat_preferences")
+      .insert({
+
+        match_id:matchId,
+
+        supporter_id:supporterId,
+
+        ...changes
+
+      });
+
+    if(result.error?.code === "23505"){
+
+      result = await sb
+        .from("match_chat_preferences")
+        .update(changes)
+        .eq("match_id",matchId)
+        .eq("supporter_id",supporterId);
+
+    }
+
+  }else{
+
+    if(changes.last_read_message_id !== undefined){
+
+      changes.last_read_message_id = Math.max(
+
+        Number(existing.data.last_read_message_id),
+
+        Number(changes.last_read_message_id)
+
+      );
+    }
+
+    result = await sb
+      .from("match_chat_preferences")
+      .update(changes)
+      .eq("match_id",matchId)
+      .eq("supporter_id",supporterId);
+
+  }
+
+  if(result.error) throw result.error;
+
+  if(generation !== chatGeneration) return;
+
+  chatPreference = {
+
+    muted:false,
+
+    last_read_message_id:0,
+
+    ...existing.data,
+
+    ...chatPreference,
+
+    ...changes
+
+  };
+}
+
+
+// ==========================================
+// Messages lus
+// ==========================================
+
+async function markChatRead(messageId){
+
+  if(Number(messageId) <= Number(
+    chatPreference?.last_read_message_id || 0
+  )){
+    return;
+  }
+
+  const matchId = chatRoomId;
+
+  try {
+
+    await saveChatPreference({
+      last_read_message_id:messageId
+    });
+
+    if(chatRoomId === matchId){
+
+      chatUnread.set(matchId,0);
+
+      updateChatNavigation();
+
+    }
+
+  }catch(error){
+
+    console.error(
+      "Erreur messages lus :",
+      error.message
+    );
+
+  }
+}
+
+
+// ==========================================
+// Mode silencieux individuel
+// ==========================================
+
+async function toggleChatMute(){
+
+  const button = document.getElementById(
+    "chatMute"
+  );
+
+  if(button) button.disabled = true;
+
+  try {
+
+    const muted = !chatPreference?.muted;
+
+    await saveChatPreference({muted});
+
+    if(button){
+
+      button.textContent = muted ? "🔕" : "🔔";
+
+      button.title = muted
+        ? "Réactiver les notifications"
+        : "Mettre en silencieux";
+
+    }
+
+    const status = document.getElementById(
+      "chatStatus"
+    );
+
+    if(status){
+
+      status.textContent = muted
+
+        ? "Notifications du chat désactivées."
+
+        : "Notifications du chat activées.";
+
+    }
+
+  }catch(error){
+
+    alert("Impossible de modifier les notifications.");
+
+  }finally{
+
+    if(button) button.disabled = false;
+
+  }
+}
+
+
+// ==========================================
+// Indicateur de saisie
+// ==========================================
+
+function signalChatTyping(){
+
+  if(!chatRoomId || !profile) return;
+
+  const matchId = chatRoomId;
+
+  clearTimeout(chatTypingTimer);
+
+  if(!chatDraft.trim()){
+
+    sb.rpc("set_match_chat_typing",{
+
+      p_match_id:matchId,
+
+      p_typing:false
+
+    }).then(()=>{});
+
+    chatLastTyping = 0;
+
+    return;
+  }
+
+  const now = Date.now();
+
+  if(now - chatLastTyping >= 2500){
+
+    chatLastTyping = now;
+
+    sb.rpc("set_match_chat_typing",{
+
+      p_match_id:matchId,
+
+      p_typing:true
+
+    }).then(()=>{});
+
+  }
+
+  chatTypingTimer = setTimeout(()=>{
+
+    if(chatRoomId === matchId && profile){
+
+      sb.rpc("set_match_chat_typing",{
+
+        p_match_id:matchId,
+
+        p_typing:false
+
+      }).then(()=>{});
+
+      chatLastTyping = 0;
+
+    }
+
+  },3000);
+}
+
+
+async function refreshChatTyping(){
+
+  if(!profile || !chatRoomId ||
+     currentPage !== "chat" ||
+     document.visibilityState === "hidden"){
+    return;
+  }
+
+  const matchId = chatRoomId;
+  const generation = chatGeneration;
+
+  const {data,error} = await sb
+    .from("match_chat_typing")
+    .select("supporter_id,typing_until")
+    .eq("match_id",matchId)
+    .neq("supporter_id",profile.id);
+
+  if(generation !== chatGeneration) return;
+
+  const indicator = document.getElementById(
+    "chatTypingIndicator"
+  );
+
+  if(!indicator) return;
+
+  if(error){
+
+    indicator.textContent = "";
+
+    return;
+  }
+
+  const names = (data || [])
+
+    .filter(person =>
+      new Date(person.typing_until).getTime() > Date.now()
+    )
+
+    .map(person =>
+
+      chatParticipants.find(
+
+        participant =>
+
+          participant.supporter_id ===
+          person.supporter_id
+
+      )?.supporter_name
+
+    )
+
+    .filter(Boolean);
+
+  indicator.textContent = names.length
+
+    ? names.join(", ") +
+
+      (
+        names.length === 1
+
+        ? " est en train d'écrire…"
+
+        : " sont en train d'écrire…"
+      )
+
+    : "";
+}
+
+
+// ==========================================
+// Actualisations automatiques
+// ==========================================
+
+// Vérification des droits et des non-lus.
+
+setInterval(()=>{
+
+  refreshChatAccess();
+
+},10000);
+
+
+// Indicateur de saisie.
+
+setInterval(()=>{
+
+  refreshChatTyping();
+
+},2500);
+
+
+// Actualisation de secours si Realtime
+// est momentanément indisponible.
+
+setInterval(()=>{
+
+  refreshChatMessages();
+
+},15000);
+
+
+document.addEventListener(
+  "visibilitychange",
+  ()=>{
+
+    if(document.visibilityState === "visible"){
+
+      refreshChatAccess();
+
+      refreshChatMessages();
+
+    }
+  }
+);
+
+
+sb.auth.onAuthStateChange(event=>{
+
+  if(event === "SIGNED_OUT"){
+
+    leaveChatRoom();
+
+    chatRooms = [];
+
+    chatUnread.clear();
+
+    updateChatNavigation();
+
+  }
+});
 
   boot();
 
