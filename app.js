@@ -507,7 +507,7 @@ await loadData();
 
     const matchesResult=await sb
       .from('matches')
-      .select('id,name,date,opponent,stadium,venue,competition,round_number,cup_round,season,closed,ticketing_opens_at,match_starts_at')
+      .select('id,name,date,opponent,stadium,venue,competition,round_number,cup_round,season,closed,ticketing_opens_at,attendance_closes_at,match_starts_at,estimated_places,confirmed_tickets,ticket_allocation_closed')
       .order('date',{ascending:true});
 
 
@@ -928,31 +928,58 @@ function renderTicket(){
      MATCHS
      ========================= */
 
-  function getVisibleMatches(matches,attMap){
+  function getMatchDeadline(m){
 
-    return matches.filter(m=>{
+  const value =
+    m.attendance_closes_at ||
+    m.ticketing_opens_at;
 
-      const deadline=m.ticketing_opens_at
-        ? new Date(m.ticketing_opens_at)
-        : null;
+  return value ? new Date(value) : null;
+}
 
-      const matchDate=m.match_starts_at
-        ? new Date(m.match_starts_at)
-        : (
-            m.date
-            ? new Date(m.date+'T23:59:59')
-            : null
-          );
+function getMatchStart(m){
 
-      const expired=
-        (deadline&&new Date()>=deadline)
-        ||
-        (matchDate&&new Date()>=matchDate);
-
-
-      return !expired||attMap[m.id]==='yes';
-    });
+  if(m.match_starts_at){
+    return new Date(m.match_starts_at);
   }
+
+  return m.date
+    ? new Date(m.date + 'T23:59:59')
+    : null;
+}
+
+function isMatchRegistrationClosed(m){
+
+  const now = new Date();
+  const deadline = getMatchDeadline(m);
+  const kickoff = getMatchStart(m);
+
+  return (
+    m.closed === true ||
+    m.ticket_allocation_closed === true ||
+    (deadline !== null && now >= deadline) ||
+    (kickoff !== null && now >= kickoff)
+  );
+}
+
+function getVisibleMatches(matches,attMap){
+
+  return matches.filter(m => {
+
+    const kickoff = getMatchStart(m);
+
+    const passed =
+      kickoff !== null &&
+      new Date() >= kickoff;
+
+    if(m.closed || passed){
+      return attMap[m.id] === 'yes';
+    }
+
+    return true;
+
+  });
+}
 
 
 
@@ -1271,13 +1298,9 @@ window.toggleMatchCard = function(matchId) {
     
     const opponentLogo=getTeamLogo(m.opponent);
     
-    const deadline=m.ticketing_opens_at
-      ? new Date(m.ticketing_opens_at)
-      : null;
+ const deadline = getMatchDeadline(m);
 
-
-    const expired=
-      deadline&&new Date()>=deadline;
+const expired = isMatchRegistrationClosed(m);
 
 
     const ticket=tickets.find(
@@ -1400,7 +1423,21 @@ ${attMap[m.id] && window.editingMatchChoice !== m.id
             }
 
           `
-          : ticket && (!attendance || ticketStatus==='assigned')
+          : !ticket && attMap[m.id] !== 'yes'
+? `
+    <div class="ticket-status">
+
+      <strong>🔒 Inscriptions terminées</strong>
+
+      <span>
+        ${attMap[m.id] === 'no'
+          ? 'Tu as indiqué que tu ne pouvais pas venir.'
+          : 'La période des inscriptions est terminée.'}
+      </span>
+
+    </div>
+  `
+: ticket && (!attendance || ticketStatus==='assigned')
           ? `
             <div class="ticket-status success">
               <strong>✓ Billet pris</strong>
@@ -1858,6 +1895,29 @@ if(notifications){
      ========================= */
 
   window.answer=async(matchId,answer)=>{
+
+    const match = appData?.matches?.find(
+  m => m.id === matchId
+);
+
+if(!profile || !match){
+  return;
+}
+
+if(answer !== 'yes' && answer !== 'no'){
+  return;
+}
+
+if(isMatchRegistrationClosed(match)){
+
+  alert(
+    'Les inscriptions sont terminées pour ce match.'
+  );
+
+  await loadData();
+
+  return;
+}
     
     const previous=appData?.att?.find(a=>a.match_id===matchId);
 
@@ -3319,6 +3379,28 @@ sb.auth.onAuthStateChange(event=>{
   }
 });
 
+  // ==========================================
+// ACTUALISATION DES MATCHS PROGRAMMES
+// ==========================================
+
+setInterval(()=>{
+
+  if(
+    !profile ||
+    profile.must_change_password ||
+    document.visibilityState !== 'visible'
+  ){
+    return;
+  }
+
+  if(
+    currentPage === 'home' ||
+    currentPage === 'matches'
+  ){
+    scheduleSupporterRefresh(100);
+  }
+
+},60000);
   boot();
 
 })();
