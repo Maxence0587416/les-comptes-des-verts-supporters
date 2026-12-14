@@ -574,9 +574,13 @@ await loadData();
       return;
     }
 
-    const matches=matchesResult.data||[];
     const att=attendanceResult.data||[];
     const tickets=ticketsResult.data||[];
+    // Historique personnel, y compris les matchs clôturés masqués par RLS.
+    const historyResult=await sb.rpc('verts_supporter_match_history_v514');
+    const historyError=Boolean(historyResult.error);
+    if(historyError) console.error('Historique personnel indisponible :',historyResult.error);
+    const matches=mergePersonalMatches(matchesResult.data||[],historyError?[]:(historyResult.data||[]));
     const pays=paymentsResult.data||[];
 
 
@@ -606,7 +610,8 @@ await loadData();
       ticketTotal,
       paid,
       remaining,
-      attMap
+      attMap,
+      historyError
     };
 
 
@@ -848,9 +853,8 @@ function renderTicket(){
 
     const firstName=(profile?.name||'Supporter').trim().split(' ')[0];
 
-    const visibleMatches=getVisibleMatches(matches,attMap);
-
-    const nextMatch=visibleMatches[0]||null;
+    // Même sélection que l'onglet « À venir », avec la date réelle.
+    const nextMatch=splitPersonalMatches(matches,attMap,tickets).upcoming[0]||null;
 
 
     return `
@@ -938,87 +942,58 @@ function renderTicket(){
 }
 
 function getMatchStart(m){
+  if(!m.match_starts_at) return null;
+  const start=new Date(m.match_starts_at);
+  return Number.isFinite(start.getTime())?start:null;
+}
 
-  if(m.match_starts_at){
-    return new Date(m.match_starts_at);
-  }
+function parisDate(now=new Date()){
+  const parts=new Intl.DateTimeFormat('fr-FR',{timeZone:'Europe/Paris',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(now);
+  const get=type=>parts.find(p=>p.type===type)?.value;
+  return `${get('year')}-${get('month')}-${get('day')}`;
+}
 
-  return m.date
-    ? new Date(m.date + 'T23:59:59')
-    : null;
+function isPastMatch(m,now=new Date()){
+  const start=getMatchStart(m);
+  return start?start<=now:(!m.match_starts_at && /^\d{4}-\d{2}-\d{2}$/.test(m.date||'') && m.date<parisDate(now));
+}
+
+function isUpcomingPublishedMatch(m,now=new Date()){
+  const start=getMatchStart(m), deadline=getMatchDeadline(m);
+  // Les fiches prévisionnelles sans horaires ne sont pas des inscriptions.
+  return m.closed!==true && !!start && start>now && !!deadline &&
+    Number.isFinite(deadline.getTime()) && deadline<=start;
 }
 
 function isMatchRegistrationClosed(m){
-
-  const now = new Date();
-  const deadline = getMatchDeadline(m);
-  const kickoff = getMatchStart(m);
-
-  return (
-    m.closed === true ||
-    m.ticket_allocation_closed === true ||
-    (deadline !== null && now >= deadline) ||
-    (kickoff !== null && now >= kickoff)
-  );
+  const now=new Date(),deadline=getMatchDeadline(m);
+  return !isUpcomingPublishedMatch(m,now) || m.ticket_allocation_closed===true || now>=deadline;
 }
 
-function getVisibleMatches(matches,attMap){
-
-  return matches.filter(m => {
-
-    const kickoff = getMatchStart(m);
-
-    const passed =
-      kickoff !== null &&
-      new Date() >= kickoff;
-
-    if(m.closed || passed){
-      return attMap[m.id] === 'yes';
-    }
-
-    return true;
-
-  });
+function mergePersonalMatches(published,history){
+  const byId=new Map(published.map(m=>[m.id,m]));
+  for(const m of history){
+    if(!isPastMatch(m)) continue;
+    byId.set(m.id,{...byId.get(m.id),...m});
+  }
+  return [...byId.values()];
 }
 
-
+function splitPersonalMatches(matches,attMap,tickets,now=new Date()){
+  const ticketIds=new Set(tickets.map(t=>t.match_id));
+  const order=m=>getMatchStart(m)?.getTime()||Date.parse(m.date)||0;
+  const upcoming=matches.filter(m=>isUpcomingPublishedMatch(m,now)).sort((a,b)=>order(a)-order(b));
+  const past=matches.filter(m=>isPastMatch(m,now)&&(attMap[m.id]==='yes'||attMap[m.id]==='no'||ticketIds.has(m.id)))
+    .sort((a,b)=>order(b)-order(a));
+  return {upcoming,past};
+}
 
   function renderMatches(){
-
-    const {matches,attMap}=appData;
-
-    const now=new Date();
-
-const upcomingMatches=matches.filter(m=>{
-  const matchDate=m.match_starts_at
-    ? new Date(m.match_starts_at)
-    : new Date(m.date);
-
-  return !m.closed && matchDate>=now;
-});
-
-const pastMatches=matches.filter(m=>{
-  const matchDate=m.match_starts_at
-    ? new Date(m.match_starts_at)
-    : new Date(m.date);
-
-  return m.closed || matchDate<now;
-});
-
+    const {matches,attMap,tickets,historyError}=appData;
+    const {upcoming:upcomingMatches,past:pastMatches}=splitPersonalMatches(matches,attMap,tickets);
     const currentMatchFilter=window.matchFilter||'upcoming';
-
-const filteredMatches=
-  currentMatchFilter==='past'
-    ? pastMatches
-    : currentMatchFilter==='all'
-      ? matches
-      : upcomingMatches;
-    
-    const visibleMatches=getVisibleMatches(
-      filteredMatches,
-      attMap
-    );
-
+    const allMatches=[...upcomingMatches,...pastMatches];
+    const visibleMatches=currentMatchFilter==='past'?pastMatches:currentMatchFilter==='all'?allMatches:upcomingMatches;
 
     return `
 
@@ -1059,11 +1034,12 @@ const filteredMatches=
     class="matches-tab ${currentMatchFilter==='all'?'active':''}"
     onclick="changeMatchFilter('all')"
     >
-    Tous (${matches.length})
+    Tous (${allMatches.length})
   </button>
 
 </div>
 
+      ${historyError && currentMatchFilter!=='upcoming' ? '<div class="empty-state">Historique incomplet : actualise les données.</div>' : ''}
       <section class="section-block matches-list">
 
         ${
@@ -1073,7 +1049,7 @@ const filteredMatches=
               .join('')
           : `
             <div class="empty-state">
-              Aucun match ouvert pour le moment.
+              ${currentMatchFilter==='past'?'Aucun match passé dans ton historique.':'Aucun match disponible pour le moment.'}
             </div>
           `
         }
@@ -1161,7 +1137,9 @@ function getTeamLogo(teamName){
   const logos={
     'clermont':'logos/clermont-foot.webp',
     'grenoble':'logos/logo-grenoble.webp',
-    'montpellier':'logos/logo-montpellier.webp',
+    'montpellier':'logos/logo-montpelier.webp',
+    'montpelier':'logos/logo-montpelier.webp',
+    'monptelier':'logos/logo-montpelier.webp',
     'rodez':'logos/rodez-logo.webp',
     'nantes':'logos/Nantes-Logo.webp',
     'laval':'logos/logo-stade-lavallois.webp',
@@ -1210,7 +1188,7 @@ function getTeamLogo(teamName){
 
   function renderMatchVisual(m){
     const comp=getCompetitionPresentation(m);
-    const opponent=m.opponent||'Adversaire à confirmer';
+    const opponent=m.opponent||String(m.name||'').replace(/^ASSE\s*[-–]\s*/i,'').trim()||'Adversaire à confirmer';
     const opponentLogo=getTeamLogo(opponent);
     const date=m.match_starts_at
       ? new Date(m.match_starts_at)
@@ -1221,7 +1199,7 @@ function getTeamLogo(teamName){
     }).format(date):'Date à confirmer';
     const timeText=m.match_starts_at&&dateValid?new Intl.DateTimeFormat('fr-FR',{
       timeZone:'Europe/Paris',hour:'2-digit',minute:'2-digit'
-    }).format(date):'Heure à confirmer';
+    }).format(date):isPastMatch(m)?'Heure non renseignée':'Heure à confirmer';
     const venue=m.venue||m.stadium||'Stade à confirmer';
     return `
       <div class="verts-match-visual ${comp.cup?'is-cup':'is-ligue'}">
@@ -1344,6 +1322,8 @@ const expired = isMatchRegistrationClosed(m);
             ? '<span class="answer-badge yes-answer">Présent</span>'
             : attMap[m.id]==='no'
               ? '<span class="answer-badge no-answer">Absent</span>'
+              : ticket ? '<span class="answer-badge yes-answer">Billet enregistré</span>'
+              : expired ? '<span class="match-badge">Inscriptions terminées</span>'
               : '<span class="match-badge">Répondre au match</span>'}
         </div>
         ${
@@ -1440,7 +1420,7 @@ ${attMap[m.id] && window.editingMatchChoice !== m.id
 : ticket && (!attendance || ticketStatus==='assigned')
           ? `
             <div class="ticket-status success">
-              <strong>✓ Billet pris</strong>
+              <strong>✓ Billet enregistré</strong>
               <span>
                 ${esc(ticket.tribune||'Tribune non renseignée')}
                 ·
