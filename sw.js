@@ -1,14 +1,41 @@
-const CACHE = 'verts-supporter-v50-h2';
+const CACHE = 'verts-supporter-v516-final-20261225';
 
 const APP_FILES = [
   './',
   './index.html',
   './app.js',
-  './app.js?v=50-h2',
+  './app.js?v=516-final-20261225',
   './style.css',
-  './style.css?v=19',
+  './style.css?v=516-final-20261225',
   './config.js',
-  './manifest.json'
+  './manifest.json',
+  './assets/fond-chaudron.webp',
+  './logos-transparents/asset-logo-asse.png',
+  './assets/ambiance-apres.webp',
+  './logos-transparents/asset-logo-ligue2-transparent.png',
+  './assets/kop-sud-anniversaire.webp',
+  './logos-transparents/Logo-Annecy-foot.png',
+  './logos-transparents/LogoASSE.png',
+  './logos-transparents/Nantes-Logo.png',
+  './logos-transparents/Red-Star-FC-logo.png',
+  './logos-transparents/Stade-de-Reims-logo.png',
+  './logos-transparents/clermont-foot.png',
+  './logos-transparents/dijon-logo.png',
+  './logos-transparents/fc-metz-logo.png',
+  './logos-transparents/guingamp-logo.png',
+  './logos-transparents/logo-Dunkerque.png',
+  './logos-transparents/logo-as-nancy.png',
+  './logos-transparents/logo-boulogne.png',
+  './logos-transparents/logo-grenoble.png',
+  './logos-transparents/logo-montpelier.png',
+  './logos-transparents/logo-pau.png',
+  './logos-transparents/logo-stade-lavallois.png',
+  './logos-transparents/rodez-logo.png',
+  './logos-transparents/sochaux-logo.png',
+  './logos-transparents/villefranche-beaujolais.png',
+  './logos-transparents/asset-logo-boulogne.png',
+  './logos-transparents/asset-logo-dunkerque.png',
+  './logos-transparents/coupe-de-france.png'
 ];
 
 self.addEventListener('install', event => {
