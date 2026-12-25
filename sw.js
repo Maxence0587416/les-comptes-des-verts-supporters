@@ -1,4 +1,4 @@
-const CACHE = 'verts-supporter-v517-final-20261225';
+const CACHE = 'verts-supporter-v517-logo-usbco-20261225';
 
 const APP_FILES = [
   './',
@@ -40,7 +40,7 @@ const APP_FILES = [
 
 self.addEventListener('install', event => {
   event.waitUntil(
-    caches.open(CACHE).then(cache => cache.addAll(APP_FILES))
+    caches.open(CACHE).then(cache => cache.addAll(APP_FILES.map(path => new Request(path, { cache: "reload" }))))
   );
   self.skipWaiting();
 });
