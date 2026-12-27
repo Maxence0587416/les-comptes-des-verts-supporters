@@ -1,12 +1,12 @@
-const CACHE = 'verts-supporter-v517-logo-usbco-20261225';
+const CACHE = 'verts-supporter-v518-final-20261227';
 
 const APP_FILES = [
   './',
   './index.html',
   './app.js',
-  './app.js?v=517-final-20261225',
+  './app.js?v=518-final-20261227',
   './style.css',
-  './style.css?v=517-final-20261225',
+  './style.css?v=518-final-20261227',
   './config.js',
   './manifest.json',
   './assets/fond-chaudron.webp',

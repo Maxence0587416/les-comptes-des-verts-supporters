@@ -694,7 +694,7 @@ await loadData();
   function renderApp(){
     const items=[['home','Accueil'],['matches','Matchs'],['tickets','Billets'],['accounts','Comptes'],['chat','Chat']];
     const nav=mobile=>items.map(([p,label])=>`<button type="button" class="nav-item" data-page="${p}" ${p==='chat'?(mobile?'id="chatNavButton"':'id="chatDesktopButton"')+' hidden':''} onclick="changePage('${p}')">${I(p==='more'?'profile':p)}<span>${label}</span>${p==='chat'&&mobile?'<span id="chatUnreadBadge" class="chat-unread-badge" hidden>0</span>':''}</button>`).join('');
-    app.innerHTML=`<div class="shell"><aside class="side"><button class="brand" onclick="changePage('home')"><img src="logos-transparents/asset-logo-asse.png" alt=""><span><strong>LES COMPTES<br>DES VERTS</strong><small>ESPACE SUPPORTER</small></span></button><span class="eyebrow">Mon espace</span><nav class="nav">${nav(false)}</nav><div class="sidefoot">SAISON 2026 / 2027<br>Saint-Étienne · Loire<br><a href="credits-photos.html" target="_blank" rel="noopener">Crédits photos</a><br>V51.7</div></aside><div class="main"><header class="top"><span class="eyebrow">Saint-Étienne / 42</span><div class="mobile-brand"><img src="logos-transparents/asset-logo-asse.png" alt=""><span>LES COMPTES<br>DES VERTS<small>ESPACE SUPPORTER</small></span></div><div class="topright"><button class="ghost avatar" onclick="changePage('more')" aria-label="Mon profil">${esc((profile.name||'?').charAt(0).toUpperCase())}</button></div></header><main id="pageContent" class="v51-content"></main><footer class="footer"><span>LES COMPTES DES VERTS · V51.7</span><a href="credits-photos.html" target="_blank" rel="noopener">Crédits</a></footer></div></div><nav class="mobile-nav bottom-nav" aria-label="Navigation mobile">${nav(true)}</nav>`;
+    app.innerHTML=`<div class="shell"><aside class="side"><button class="brand" onclick="changePage('home')"><img src="logos-transparents/asset-logo-asse.png" alt=""><span><strong>LES COMPTES<br>DES VERTS</strong><small>ESPACE SUPPORTER</small></span></button><span class="eyebrow">Mon espace</span><nav class="nav">${nav(false)}</nav><div class="sidefoot">SAISON 2026 / 2027<br>Saint-Étienne · Loire<br><a href="credits-photos.html" target="_blank" rel="noopener">Crédits photos</a><br>V51.8</div></aside><div class="main"><header class="top"><span class="eyebrow">Saint-Étienne / 42</span><div class="mobile-brand"><img src="logos-transparents/asset-logo-asse.png" alt=""><span>LES COMPTES<br>DES VERTS<small>ESPACE SUPPORTER</small></span></div><div class="topright"><button class="ghost avatar" onclick="changePage('more')" aria-label="Mon profil">${esc((profile.name||'?').charAt(0).toUpperCase())}</button></div></header><main id="pageContent" class="v51-content"></main><footer class="footer"><span>LES COMPTES DES VERTS · V51.8</span><a href="credits-photos.html" target="_blank" rel="noopener">Crédits</a></footer></div></div><nav class="mobile-nav bottom-nav" aria-label="Navigation mobile">${nav(true)}</nav>`;
     renderPage(); updateChatNavigation();
   }
   const head=(tag,title,sub)=>`<div class="pagehead"><span class="eyebrow">${tag}</span><h1>${title}</h1><p>${sub}</p></div>`;
@@ -1018,6 +1018,25 @@ function getVisibleMatches(matches,attMap){
     if(!Array.isArray(r.data)||r.data.length!==34||new Set(r.data.map(x=>Number(x.round_number))).size!==34)throw new Error('Calendrier incomplet');
     managedCalendarCache=r.data;return r.data;
   }
+  // V51.8 : coupe indépendante des inscriptions et du championnat.
+  let managedCupCache=null;
+  async function readManagedCup(){
+    const r=await sb.from('verts_cup_calendar').select('id,season,cup_round,opponent,venue_type,match_date,date_confirmed,kickoff_time,home_score,away_score,home_penalties,away_penalties,logo_png').eq('season','2026-2027').order('match_date');
+    if(r.error)throw r.error;
+    if(!Array.isArray(r.data))throw new Error('Coupe indisponible');
+    managedCupCache=r.data;return r.data;
+  }
+  function validatedCupLogo(value){
+    return typeof value==='string' && value.length<=65558 && /^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(value) ? value : null;
+  }
+  function cupFixtures(data){
+    return (data||[]).filter(r=>r.id&&r.opponent&&r.cup_round&&/^202[67]-\d\d-\d\d$/.test(r.match_date||'')).map(r=>{
+      const time=r.date_confirmed&&/^([01]\d|2[0-3]):[0-5]\d(?::00)?$/.test(r.kickoff_time||'')?r.kickoff_time.slice(0,5):null;
+      const result=r.home_score!=null&&r.away_score!=null?`${r.home_score}-${r.away_score}`+(r.home_penalties!=null&&r.away_penalties!=null?` (TAB ${r.home_penalties}-${r.away_penalties})`:''):null;
+      return {cup:true,cupLogo:validatedCupLogo(r.logo_png),cupRound:r.cup_round,date:r.match_date,opponent:r.opponent,home:r.venue_type!=='away',neutral:r.venue_type==='neutral',round:0,source:null,dateConfirmed:!!r.date_confirmed,managedTime:time,result};
+    });
+  }
+  function combinedCalendar(league,cup){return [...calendarFixtures(league),...cupFixtures(cup)].sort((a,b)=>a.date.localeCompare(b.date)||(a.managedTime||'99:99').localeCompare(b.managedTime||'99:99')||a.round-b.round);}
   function calendarFixtures(managedRows=null){
     const managed=new Map((managedRows||[]).map(r=>[Number(r.round_number),r]));
     const rows=seasonCalendar.map(([date,opponent,home],i)=>{
@@ -1078,32 +1097,32 @@ function getVisibleMatches(matches,attMap){
     const modal=document.createElement('dialog');
     modal.id='asse-calendar-modal';modal.className='asse-calendar-v10';
     modal.setAttribute('aria-labelledby','calendar-title');
-    modal.innerHTML=`<div class="calendar-head"><div class="calendar-grip"></div><div class="calendar-heading"><div><span class="calendar-kicker">Ligue 2 BKT · Saison 2026-2027</span><h2 id="calendar-title">Calendrier ASSE</h2></div><button type="button" class="calendar-close" aria-label="Fermer le calendrier">${chatIcon('<path d="m6 6 12 12M18 6 6 18"/>')}</button></div><div class="calendar-tabs" role="group" aria-label="Affichage du calendrier"><button type="button" data-calendar-view="upcoming" aria-pressed="true">À venir</button><button type="button" data-calendar-view="all" aria-pressed="false">Saison</button><button type="button" data-calendar-view="poster" aria-pressed="false">Affiche</button></div></div><div class="calendar-scroll" tabindex="0" aria-label="Rencontres du calendrier"></div>`;
+    modal.innerHTML=`<div class="calendar-head"><div class="calendar-grip"></div><div class="calendar-heading"><div><span class="calendar-kicker">Ligue 2 BKT · Coupe de France · Saison 2026-2027</span><h2 id="calendar-title">Calendrier ASSE</h2></div><button type="button" class="calendar-close" aria-label="Fermer le calendrier">${chatIcon('<path d="m6 6 12 12M18 6 6 18"/>')}</button></div><div class="calendar-tabs" role="group" aria-label="Affichage du calendrier"><button type="button" data-calendar-view="upcoming" aria-pressed="true">À venir</button><button type="button" data-calendar-view="all" aria-pressed="false">Saison</button><button type="button" data-calendar-view="poster" aria-pressed="false">Affiche</button></div></div><div class="calendar-scroll" tabindex="0" aria-label="Rencontres du calendrier"></div>`;
     document.body.appendChild(modal);
     const scroll=modal.querySelector('.calendar-scroll');
     const previousFocus=document.activeElement;
     const oldOverflow=document.body.style.overflow;
-    let rows=calendarFixtures(managedCalendarCache),status='Actualisation du calendrier…',currentView='upcoming';
+    let rows=combinedCalendar(managedCalendarCache,managedCupCache),status='Actualisation du calendrier…',currentView='upcoming';
     const now=new Date(),today=calendarDay(now),localTime=parisDate(now,{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
     const future=r=>!r.result&&(r.date>today||(r.date===today&&(hasKickoffTime(r.source||{})?new Date(r.source.match_starts_at)>now:!r.managedTime||r.managedTime>localTime)));
     function draw(view){
       currentView=view;const upcoming=rows.filter(future),next=upcoming[0];
       modal.querySelectorAll('[data-calendar-view]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.calendarView===view)));
       if(view==='poster'){
-        scroll.innerHTML=`<div class="calendar-poster"><a href="ASSE%2026-27.png" target="_blank" rel="noopener"><img src="ASSE%2026-27.png" alt="Calendrier ASSE saison 2026-2027"></a><p>Appuie sur l’affiche pour l’ouvrir en grand.</p></div>`;
+        scroll.innerHTML=`<div class="calendar-poster"><a href="ASSE%2026-27.png" target="_blank" rel="noopener"><img src="ASSE%2026-27.png" alt="Calendrier ASSE saison 2026-2027"></a><p>Affiche officielle du championnat uniquement. Appuie dessus pour l’ouvrir en grand.</p></div>`;
       }else{
         const selected=view==='all'?rows:upcoming;
         let lastMonth='';
         const list=selected.map(r=>{
           const month=r.date.slice(0,7),day=new Date(r.date+'T12:00:00+01:00');
           const group=month!==lastMonth?`<h3 class="calendar-month">${esc(parisDate(day,{month:'long',year:'numeric'}))}</h3>`:'';lastMonth=month;
-          const isNext=r===next,past=!future(r),logo=getTeamLogo(r.opponent);
+          const isNext=r===next,past=!future(r),logo=(r.cup&&r.cupLogo)||getTeamLogo(r.opponent);
           const time=hasKickoffTime(r.source||{})?kickoffTime(r.source):r.managedTime||'Horaire à confirmer';
-          const venue=r.home?'Domicile':'Extérieur';
+          const venue=r.neutral?'Terrain neutre':r.home?'Domicile':'Extérieur';
           const canOpen=r.published&&r.source&&isUpcoming(r.source);
-          return `${group}<article class="calendar-row ${isNext?'calendar-next':''} ${past?'calendar-past':''}">${isNext?`<div class="calendar-next-label">${hasKickoffTime(r.source||{})||r.dateConfirmed?'Prochain match':'Prochain match prévisionnel'}</div>`:''}<div class="calendar-row-main"><div class="calendar-date"><span>${esc(parisDate(day,{weekday:'short'}))}</span><b>${r.date.slice(8)}</b><small>${esc(parisDate(day,{month:'short'}))}</small></div><div class="calendar-crest">${logo?`<img src="${esc(logo)}" alt="" loading="lazy">`:''}</div><div class="calendar-match-copy"><strong>${esc(r.home?'ASSE – '+r.opponent:r.opponent+' – ASSE')}</strong><span class="calendar-leg">J${r.round} · <b class="${r.home?'calendar-home':'calendar-away'}">${venue}</b></span><small>${esc(time)}${r.source||r.dateConfirmed?'':' · Date indicative'}${past?' · '+(r.result?'Résultat : '+esc(r.result):'Résultat non renseigné'):''}</small></div>${canOpen?`<button class="calendar-match-open" type="button" data-match-index="${rows.indexOf(r)}" aria-label="Voir la fiche ${esc(r.opponent)}">${I('arrow')}</button>`:''}</div></article>`;
+          return `${group}<article class="calendar-row ${isNext?'calendar-next':''} ${past?'calendar-past':''} ${r.cup?'calendar-cup':''}">${isNext?`<div class="calendar-next-label">${hasKickoffTime(r.source||{})||r.dateConfirmed?'Prochain match':'Prochain match prévisionnel'}</div>`:''}${r.cup?'<div class="calendar-cup-banner"><img src="logos-transparents/coupe-de-france.png" alt=""> COUPE DE FRANCE</div>':''}<div class="calendar-row-main"><div class="calendar-date"><span>${esc(parisDate(day,{weekday:'short'}))}</span><b>${r.date.slice(8)}</b><small>${esc(parisDate(day,{month:'short'}))}</small></div><div class="calendar-crest">${logo?`<img src="${esc(logo)}" alt="" loading="lazy">`:(r.cup?`<span class="calendar-cup-initials">${esc(r.opponent.slice(0,3).toUpperCase())}</span>`:'')}</div><div class="calendar-match-copy"><strong>${esc(r.home?'ASSE – '+r.opponent:r.opponent+' – ASSE')}</strong><span class="calendar-leg">${r.cup?esc(r.cupRound):`J${r.round}`} · <b class="${r.home?'calendar-home':'calendar-away'}">${venue}</b></span><small>${esc(time)}${r.source||r.dateConfirmed?'':' · Date indicative'}${past?' · '+(r.result?'Résultat : '+esc(r.result):'Résultat non renseigné'):''}</small></div>${canOpen?`<button class="calendar-match-open" type="button" data-match-index="${rows.indexOf(r)}" aria-label="Voir la fiche ${esc(r.opponent)}">${I('arrow')}</button>`:''}</div></article>`;
         }).join('');
-        scroll.innerHTML=`<p class="calendar-note">${view==='all'?'34 journées de championnat.':'Retrouve les prochaines rencontres, dans l’ordre.'} Les dates de saison sont indicatives tant qu’elles ne sont pas confirmées dans l’application. Les résultats sont affichés lorsqu’ils sont renseignés. ${esc(status)}</p>${list||`<p class="calendar-empty">${rows.length&&today>rows[rows.length-1].date?'La saison 2026-2027 est terminée. Retrouve les 34 journées dans l’onglet « Saison ».':'Aucune rencontre à venir pour le moment. Consulte l’onglet « Saison » pour retrouver le calendrier complet.'}</p>`}`;
+        scroll.innerHTML=`<p class="calendar-note">${view==='all'?`34 journées de championnat · ${rows.filter(r=>r.cup).length} rencontre(s) de Coupe de France.`:'Retrouve les prochaines rencontres, dans l’ordre.'} Les dates de saison sont indicatives tant qu’elles ne sont pas confirmées dans l’application. Les résultats sont affichés lorsqu’ils sont renseignés. ${esc(status)}</p>${list||`<p class="calendar-empty">${rows.length&&today>rows[rows.length-1].date?'La saison 2026-2027 est terminée. Retrouve toutes les rencontres dans l’onglet « Saison ».':'Aucune rencontre à venir pour le moment. Consulte l’onglet « Saison » pour retrouver le calendrier complet.'}</p>`}`;
         scroll.querySelectorAll('[data-match-index]').forEach(b=>b.onclick=()=>{const r=rows[Number(b.dataset.matchIndex)];if(r?.source&&r.published){modal.close();window.openFeaturedMatch(r.source.id);}});
       }
       scroll.scrollTop=0;
@@ -1113,7 +1132,7 @@ function getVisibleMatches(matches,attMap){
     modal.addEventListener('click',e=>{if(e.target===modal){const r=modal.getBoundingClientRect();if(e.clientY<r.top||e.clientY>r.bottom||e.clientX<r.left||e.clientX>r.right)modal.close();}});
     modal.addEventListener('close',()=>{document.body.style.overflow=oldOverflow;modal.remove();if(previousFocus?.isConnected)previousFocus.focus();},{once:true});
     draw('upcoming');modal.showModal();document.body.style.overflow='hidden';
-    readManagedCalendar().then(data=>{if(!modal.isConnected)return;rows=calendarFixtures(data);status='Calendrier actualisé.';const top=scroll.scrollTop;draw(currentView);scroll.scrollTop=top;}).catch(()=>{if(!modal.isConnected)return;status=managedCalendarCache?'Actualisation indisponible : dernières données chargées.':'Actualisation indisponible : calendrier de référence.';const top=scroll.scrollTop;draw(currentView);scroll.scrollTop=top;});
+    Promise.allSettled([readManagedCalendar(),readManagedCup()]).then(([league,cup])=>{if(!modal.isConnected)return;rows=combinedCalendar(managedCalendarCache,managedCupCache);status=league.status==='fulfilled'&&cup.status==='fulfilled'?'Calendrier actualisé.':[league.status==='rejected'?'Championnat : actualisation indisponible (données de référence ou dernières données).':'',cup.status==='rejected'?'Coupe : actualisation indisponible'+(managedCupCache?' (dernières données).':'.'):''].filter(Boolean).join(' ');const top=scroll.scrollTop;draw(currentView);scroll.scrollTop=top;});
   };
   window.closeAsseCalendar=function(){document.getElementById('asse-calendar-modal')?.close();};
 
